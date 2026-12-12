@@ -1,0 +1,18 @@
+# JUCE / Projucer generated code
+/JuceLibraryCode/
+
+# Projucer-generated IDE projects and build outputs
+/Builds/
+
+# Visual Studio user state and build artifacts
+.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.log

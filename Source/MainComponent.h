@@ -1,0 +1,55 @@
+#pragma once
+
+#include <JuceHeader.h>
+#include <atomic>
+
+//==============================================================================
+/*
+    This component lives inside our window, and this is where you should put all
+    your controls and content.
+*/
+class MainComponent : public juce::AudioAppComponent
+{
+public:
+    //==============================================================================
+    MainComponent();
+    ~MainComponent() override;
+
+    //==============================================================================
+    void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override;
+    void getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill) override;
+    void releaseResources() override;
+
+    //==============================================================================
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+
+private:
+    //==============================================================================
+    // Your private member variables go here...
+    enum class Waveform
+    {
+        Sine = 1,
+        Square = 2,
+        Sawtooth = 3,
+        Triangle = 4
+    };
+
+    juce::ComboBox waveformSelector;
+    std::atomic<Waveform> currentWaveform{ Waveform::Sine };
+
+    double sampleRate = 0.0;
+
+    float phase = 0.0f;
+    float phaseDelta = 0.0f;
+
+    float frequency = 440.0f;
+    float amplitude = 0.1f;
+
+    static float generateWaveform(float phase, Waveform type);
+
+    juce::TextButton exportButton{ "Export WAV" };
+    void exportWav();
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
+};

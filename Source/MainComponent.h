@@ -38,17 +38,27 @@ private:
     juce::ComboBox waveformSelector;
     std::atomic<Waveform> currentWaveform{ Waveform::Sine };
 
+
+    juce::Slider frequencySlider;
+    juce::Slider volumeSlider;
+    juce::Slider panSlider;
+
     double sampleRate = 0.0;
+
+    std::atomic<float> frequency{ 440.0f };
+    std::atomic<float> volume{ 0.5f };
+	std::atomic<float> pan{ 0.0f };
 
     float phase = 0.0f;
     float phaseDelta = 0.0f;
-
-    float frequency = 440.0f;
     float amplitude = 0.1f;
 
     static float generateWaveform(float phase, Waveform type);
 
     juce::TextButton exportButton{ "Export WAV" };
+	juce::TextButton playButton{ "Play" };
+
+    std::atomic<bool>isPlaying{ false };
     void exportWav();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)

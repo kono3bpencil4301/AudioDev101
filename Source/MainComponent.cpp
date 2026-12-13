@@ -25,11 +25,53 @@ MainComponent::MainComponent()
             }
         };
     addAndMakeVisible(waveformSelector);
+    frequencySlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+	frequencySlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
+	frequencySlider.setRange(20.0, 20000.0, 1.0);
+	frequencySlider.setValue(frequency);
+	frequencySlider.setTextValueSuffix(" Hz");
+	addAndMakeVisible(frequencySlider);
+	frequencySlider.onValueChange = [this]()
+		{
+			frequency = static_cast<float>(frequencySlider.getValue());
+			phaseDelta = static_cast<float>(juce::MathConstants<double>::twoPi * frequency / sampleRate);
+		};
+    
+	volumeSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+	volumeSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
+	volumeSlider.setRange(0.0, 1.0, 0.01);
+	volumeSlider.setValue(volume);
+	volumeSlider.setTextValueSuffix(" amp");
+	addAndMakeVisible(volumeSlider);
+	volumeSlider.onValueChange = [this]()
+		{
+			volume = static_cast<float>(volumeSlider.getValue());
+			amplitude = volume * 0.1f; // Scale the amplitude based on volume
+		};
+
+	panSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+	panSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 20);
+	panSlider.setRange(-1.0, 1.0, 0.01);
+	panSlider.setValue(pan);
+	panSlider.setTextValueSuffix(" LR");
+	addAndMakeVisible(panSlider);
+	panSlider.onValueChange = [this]()
+		{
+			pan = static_cast<float>(panSlider.getValue());
+		};
 
     addAndMakeVisible(exportButton);
     exportButton.onClick = [this]()
         {
             exportWav();
+        };
+
+    addAndMakeVisible(playButton);
+    playButton.onClick = [this]()
+        {
+			const bool playing = !isPlaying.load();
+			isPlaying.store(playing);
+			playButton.setButtonText(playing ? "Pause" : "Play");
         };
 
     // Some platforms require permissions to open input channels so request that here
@@ -97,18 +139,40 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
 
     if (sampleRate <= 0.0)
         return;
+
+	if (!isPlaying.load())
+		return;
+
+    const float currentFrequency = frequency.load();
+    phaseDelta = static_cast<float>(juce::MathConstants<double>::twoPi * currentFrequency / sampleRate);
+
+	const float currentVolume = volume.load();
+	const float currentAmplitude = currentVolume * 0.1f; // Scale the amplitude based on volume
+
+    const float currentPan = pan.load();
+    const float panAngle = (currentPan + 1.0f) * juce::MathConstants<float>::halfPi * 0.5f; // Map pan from [-1, 1] to [0, π/2]
+    const float leftGain = std::cos(panAngle);
+    const float rightGain = std::sin(panAngle);
+
     const auto waveform = currentWaveform.load(std::memory_order_relaxed);
 
     const int numChannel = bufferToFill.buffer->getNumChannels();
 
     for (int i = 0; i < bufferToFill.numSamples; ++i)
     {
-        const float sample = amplitude * generateWaveform(phase, waveform);
+        const float sample = currentAmplitude * generateWaveform(phase, waveform);
+        const int position = bufferToFill.startSample + i;
 
-
-        for (int channel = 0; channel < numChannel; ++channel)
+        if (numChannel >= 2)
         {
-            bufferToFill.buffer->setSample(channel, bufferToFill.startSample + i, sample);
+            //left channel
+			bufferToFill.buffer->setSample(0, position, sample * leftGain);
+			//right channel
+			bufferToFill.buffer->setSample(1, position, sample * rightGain);    
+        }
+        else if (numChannel == 1)
+        {
+			bufferToFill.buffer->setSample(0, position, sample);
         }
         phase = std::fmod(phase + phaseDelta, juce::MathConstants<float>::twoPi);
     }
@@ -131,6 +195,10 @@ void MainComponent::paint(juce::Graphics& g)
 void MainComponent::resized()
 {
     waveformSelector.setBounds(10, 10, 150, 28);
+    playButton.setBounds(310, 10, 100, 28);
+	frequencySlider.setBounds(10, 50, 70, 70);
+	volumeSlider.setBounds(130, 70, 100, 100);
+    panSlider.setBounds(250, 50, 70, 70);
     exportButton.setBounds(170, 10, 120, 28);
 }
 

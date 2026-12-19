@@ -4,6 +4,10 @@
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1">
   <MAINGROUP id="lznyXK" name="AudioDev101">
     <GROUP id="{B1AEB6D5-CCA3-3320-C70A-9AF672C90148}" name="Source">
+      <FILE id="uJgKk2" name="HarmonicEditor.cpp" compile="1" resource="0"
+            file="Source/HarmonicEditor.cpp"/>
+      <FILE id="rPhfND" name="HarmonicEditor.h" compile="0" resource="0"
+            file="Source/HarmonicEditor.h"/>
       <FILE id="SaUzy4" name="Main.cpp" compile="1" resource="0" file="Source/Main.cpp"/>
       <FILE id="p2M8zU" name="MainComponent.h" compile="0" resource="0" file="Source/MainComponent.h"/>
       <FILE id="aDLXIe" name="MainComponent.cpp" compile="1" resource="0"

@@ -3,6 +3,8 @@
 #include <JuceHeader.h>
 #include <atomic>
 
+#include "HarmonicEditor.h"
+
 //==============================================================================
 /*
     This component lives inside our window, and this is where you should put all
@@ -35,14 +37,27 @@ private:
         Triangle = 4
     };
 
+	struct Harmonic
+	{
+		float phaseoffset= 0.0f;
+		float amplitude= 0.0f;
+	};
+
+    std::array<Harmonic,32> harmonics;
+
+	float additiveSynthesis(float currentPhase, float currentFrequency, double currentSampleRate, const std::array<Harmonic, 32>& currentHarmonics);
+	void applyPresets(Waveform currentWaveform);
+	std::array<Harmonic, 32> getHarmonicSnapshot();
+
     juce::ComboBox waveformSelector;
     std::atomic<Waveform> currentWaveform{ Waveform::Sine };
-
-
     juce::Slider frequencySlider;
     juce::Slider volumeSlider;
     juce::Slider panSlider;
 
+	HarmonicEditor harmonicEditor;
+    juce::CriticalSection harmonicLock;
+    
     double sampleRate = 0.0;
 
     std::atomic<float> frequency{ 440.0f };
@@ -53,13 +68,12 @@ private:
     float phaseDelta = 0.0f;
     float amplitude = 0.1f;
 
-    static float generateWaveform(float phase, Waveform type);
-
     juce::TextButton exportButton{ "Export WAV" };
 	juce::TextButton playButton{ "Play" };
 
     std::atomic<bool>isPlaying{ false };
     void exportWav();
+
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

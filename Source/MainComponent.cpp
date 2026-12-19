@@ -12,7 +12,7 @@ MainComponent::MainComponent()
     waveformSelector.addItem("Triangle", 4);
 
     waveformSelector.setSelectedId(1, juce::dontSendNotification);
-
+    waveformSelector.setBounds(10, 10, 150, 25);
     waveformSelector.onChange = [this]()
         {
             const int id = waveformSelector.getSelectedId();
@@ -20,7 +20,9 @@ MainComponent::MainComponent()
 
             if (id >= 1 && id <= 4)
             {
-                currentWaveform.store(static_cast<Waveform>(id), std::memory_order_relaxed);
+				const auto waveform = static_cast<Waveform>(id);
+                currentWaveform.store(waveform);
+				applyPresets(waveform);
                 repaint();
             }
         };
@@ -74,6 +76,18 @@ MainComponent::MainComponent()
 			playButton.setButtonText(playing ? "Pause" : "Play");
         };
 
+	addAndMakeVisible(harmonicEditor);
+	harmonicEditor.onAmplitudeChanged = [this](int index, float newAmplitude)
+	{
+		const juce::ScopedLock lock(harmonicLock);
+		harmonics[index].amplitude = newAmplitude;
+	};
+	harmonicEditor.onPhaseChanged = [this](int index, float newPhase)
+	{
+		const juce::ScopedLock lock(harmonicLock);
+		harmonics[index].phaseoffset = newPhase;
+	};
+
     // Some platforms require permissions to open input channels so request that here
     if (juce::RuntimePermissions::isRequired(juce::RuntimePermissions::recordAudio)
         && !juce::RuntimePermissions::isGranted(juce::RuntimePermissions::recordAudio))
@@ -84,6 +98,8 @@ MainComponent::MainComponent()
     else
     {
         // Specify the number of input and output channels that we want to open
+		waveformSelector.setSelectedId(1, juce::dontSendNotification);
+		applyPresets(Waveform::Sine);
         setAudioChannels(0, 2);
     }
 }
@@ -94,21 +110,6 @@ MainComponent::~MainComponent()
     shutdownAudio();
 }
 
-float MainComponent::generateWaveform(float phase, Waveform type)
-{
-    switch (type)
-    {
-    case Waveform::Sine:
-        return std::sin(phase);
-    case Waveform::Square:
-        return phase < juce::MathConstants<float>::pi ? 1.0f : -1.0f;
-    case Waveform::Sawtooth:
-        return phase / juce::MathConstants<float>::pi - 1.0f;
-    case Waveform::Triangle:
-        return 1.0f - 2.0f * std::abs(phase / juce::MathConstants<float>::pi - 1.0f);
-    }
-    return 0.0f;
-}
 
 //==============================================================================
 void MainComponent::prepareToPlay(int samplesPerBlockExpected, double newSampleRate)
@@ -154,28 +155,26 @@ void MainComponent::getNextAudioBlock(const juce::AudioSourceChannelInfo& buffer
     const float leftGain = std::cos(panAngle);
     const float rightGain = std::sin(panAngle);
 
-    const auto waveform = currentWaveform.load(std::memory_order_relaxed);
+	const auto currentHarmonics = getHarmonicSnapshot();
+	const int numChannels = bufferToFill.buffer->getNumChannels();
 
-    const int numChannel = bufferToFill.buffer->getNumChannels();
-
-    for (int i = 0; i < bufferToFill.numSamples; ++i)
-    {
-        const float sample = currentAmplitude * generateWaveform(phase, waveform);
-        const int position = bufferToFill.startSample + i;
-
-        if (numChannel >= 2)
+	for (int i = 0; i < bufferToFill.numSamples; ++i)
+	{
+         float sampleValue = additiveSynthesis(phase, currentFrequency, sampleRate, currentHarmonics);
+		sampleValue *= currentAmplitude; // Apply volume scaling
+        if (numChannels >= 1)
         {
-            //left channel
-			bufferToFill.buffer->setSample(0, position, sample * leftGain);
-			//right channel
-			bufferToFill.buffer->setSample(1, position, sample * rightGain);    
+			bufferToFill.buffer->setSample(0, bufferToFill.startSample + i, sampleValue * leftGain);
         }
-        else if (numChannel == 1)
+        if (numChannels >= 2)
         {
-			bufferToFill.buffer->setSample(0, position, sample);
+			bufferToFill.buffer->setSample(1, bufferToFill.startSample + i, sampleValue * rightGain);
         }
-        phase = std::fmod(phase + phaseDelta, juce::MathConstants<float>::twoPi);
-    }
+		phase += phaseDelta;
+		if (phase >= juce::MathConstants<float>::twoPi)
+			phase -= juce::MathConstants<float>::twoPi;
+	}
+
 }
 void MainComponent::releaseResources()
 {
@@ -198,15 +197,16 @@ void MainComponent::resized()
     playButton.setBounds(310, 10, 100, 28);
 	frequencySlider.setBounds(10, 50, 70, 70);
 	volumeSlider.setBounds(130, 70, 100, 100);
-    panSlider.setBounds(250, 50, 70, 70);
+    panSlider.setBounds(265, 50, 70, 70);
     exportButton.setBounds(170, 10, 120, 28);
+	harmonicEditor.setBounds(10, 210, getWidth() - 20, getHeight() - 240);
 }
 
 void MainComponent::exportWav()
 {
     constexpr double exportSampleRate = 44100.0;
-    constexpr float exportFrequency = 440.0f;
-    constexpr float exportAmplitude = 0.1f;
+    const float exportFrequency = frequency.load();
+	const float exportAmplitude = volume.load() * 0.1f; // Scale the amplitude based on volume
     constexpr double durationSeconds = 3.0;
     const int numSamples = static_cast<int>(exportSampleRate * durationSeconds);
 
@@ -215,13 +215,12 @@ void MainComponent::exportWav()
     float exportPhase = 0.0f;
     const float exportPhaseDelta = static_cast<float>(
         juce::MathConstants<double>::twoPi * exportFrequency / exportSampleRate);
-    const auto waveform = currentWaveform.load(std::memory_order_relaxed);
+	const auto currentHarmonics = getHarmonicSnapshot();
 
     for (int i = 0; i < numSamples; ++i)
     {
-        samples[i] = exportAmplitude * generateWaveform(exportPhase, waveform);
-        exportPhase = std::fmod(exportPhase + exportPhaseDelta,
-            juce::MathConstants<float>::twoPi);
+		samples[i] = exportAmplitude * additiveSynthesis(exportPhase, exportFrequency, exportSampleRate, currentHarmonics);
+        exportPhase = std::fmod(exportPhase + exportPhaseDelta,juce::MathConstants<float>::twoPi);
     }
 
     auto outputFile = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
@@ -260,4 +259,66 @@ void MainComponent::exportWav()
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
             "Export Failed", "Unable to write WAV file.");
     }
+}
+
+float MainComponent::additiveSynthesis(float currentPhase, float currentFrequency, double currentSampleRate, const std::array<Harmonic, 32>& currentHarmonics)
+{
+    float sampleValue = 0.0f;
+    for (int i = 0; i < 32; ++i)
+    {
+        int n = i + 1;
+
+		if (currentFrequency * n > currentSampleRate / 2.0)
+		{
+			continue; // Skip harmonics above Nyquist frequency
+		}
+		sampleValue += currentHarmonics[i].amplitude * std::sin(currentPhase * n + currentHarmonics[i].phaseoffset);
+    }
+    return sampleValue;
+}
+
+void MainComponent::applyPresets(Waveform currentWaveform)
+{
+	std::array<Harmonic, 32> newHarmonics{};
+
+    for (int i = 0; i < 32; ++i)
+    {
+        switch (currentWaveform)
+        {
+        case Waveform::Sine:
+            newHarmonics[i].amplitude = (i == 0) ? 1.0f : 0.0f;
+            newHarmonics[i].phaseoffset = 0.0f;
+            break;
+        case Waveform::Square:
+            newHarmonics[i].amplitude = (i % 2 == 0) ? 1.0f / (i + 1) : 0.0f;
+            newHarmonics[i].phaseoffset = 0.0f;
+            break;
+        case Waveform::Sawtooth:
+            newHarmonics[i].amplitude = 1.0f / (i + 1);
+            newHarmonics[i].phaseoffset = 0.0f;
+            break;
+        case Waveform::Triangle:
+            newHarmonics[i].amplitude = (i % 2 == 0) ? 1.0f / ((i + 1) * (i + 1)) : 0.0f;
+            newHarmonics[i].phaseoffset = (i%4==2)?juce::MathConstants<float>::pi:0.0f; // Phase offset for triangle wave
+            break;
+        default:
+            break;
+        }
+    }
+    {
+        const juce::ScopedLock lock(harmonicLock);
+        harmonics = newHarmonics;
+    }
+	for (int i = 0; i < 32; ++i)
+	{
+		harmonicEditor.setAmplitude(i, newHarmonics[i].amplitude);
+		harmonicEditor.setPhase(i, newHarmonics[i].phaseoffset);
+	}
+	harmonicEditor.repaint();
+}
+
+std::array<MainComponent::Harmonic, 32> MainComponent::getHarmonicSnapshot()
+{
+	const juce::ScopedLock lock(harmonicLock);
+	return harmonics;
 }
